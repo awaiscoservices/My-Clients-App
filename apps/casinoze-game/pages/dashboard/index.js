@@ -28,6 +28,22 @@ const SEGMENTS = [
 ]
 const SEG_ANGLE = (Math.PI * 2) / SEGMENTS.length
 
+// Free daily spin — fixed dollar prizes. The SERVER decides the amount and the
+// real odds ($2 most common, then $3/$4, then $1/$5); this layout just gives
+// the wheel ten faces to land one of those amounts on. Winnings go to Bonus.
+const FREE_SEGMENTS = [
+  { label: '$2', dollars: 2, multiplier: 2 },
+  { label: '$4', dollars: 4, multiplier: 2 },
+  { label: '$2', dollars: 2, multiplier: 2 },
+  { label: '$3', dollars: 3, multiplier: 2 },
+  { label: '$1', dollars: 1, multiplier: 2 },
+  { label: '$2', dollars: 2, multiplier: 2 },
+  { label: '$5', dollars: 5, multiplier: 2 },
+  { label: '$3', dollars: 3, multiplier: 2 },
+  { label: '$2', dollars: 2, multiplier: 2 },
+  { label: '$4', dollars: 4, multiplier: 2 },
+]
+
 // ─── LOOK & FEEL (design only) ────────────────────────────────────────────────
 const PANEL = { background: 'linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.018))', border: '1px solid rgba(239,68,68,.13)', boxShadow: '0 14px 36px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.05)' }
 const LABEL = { fontSize: 11, fontWeight: 800, letterSpacing: '.16em', textTransform: 'uppercase', color: 'rgba(239,68,68,.78)' }
@@ -72,13 +88,14 @@ const WEDGE = (() => {
   return `M${x1} ${y1}A${Ro} ${Ro} 0 0 1 ${x2} ${y2}L${x3} ${y3}A${Ri} ${Ri} 0 0 0 ${x4} ${y4}Z`
 })()
 
-function SpinnerWheel({ spinning, finalAngle, onDone, onSpin, disabled }) {
+function SpinnerWheel({ spinning, finalAngle, onDone, onSpin, disabled, segments = SEGMENTS }) {
   const gRef = useRef(null)
   const pRef = useRef(null)
   const rafRef = useRef(0)
   const rotRef = useRef(0)
   const [winIdx, setWinIdx] = useState(-1)
-  const N = SEGMENTS.length
+  const segs = segments
+  const N = segs.length
 
   const setRot = (a) => { if (gRef.current) gRef.current.setAttribute('transform', `rotate(${(a * 180) / Math.PI} 200 200)`) }
   const setPtr = (d) => { if (pRef.current) pRef.current.setAttribute('transform', `rotate(${d} 200 8)`) }
@@ -137,7 +154,7 @@ function SpinnerWheel({ spinning, finalAngle, onDone, onSpin, disabled }) {
 
         {/* spinning part */}
         <g ref={gRef} transform="rotate(0 200 200)">
-          {SEGMENTS.map((seg, i) => {
+          {segs.map((seg, i) => {
             const [ic, col] = SEG_ICON[i % SEG_ICON.length]
             const win = winIdx === i
             return (
@@ -189,13 +206,31 @@ function WheelSection({ wallet, onBalanceChange }) {
   const [spinning, setSpinning]     = useState(false)
   const [starting, setStarting]     = useState(false)  // waiting on the server result
   const [finalAngle, setFinalAngle] = useState(0)
-  const [result, setResult]         = useState(null)   // { seg, winCents }
+  const [result, setResult]         = useState(null)   // { seg, winCents, free }
   const [history, setHistory]       = useState([])
   const [err, setErr]               = useState('')
-  const [freeInfo, setFreeInfo]     = useState(false)
+  const [free, setFree]             = useState(null)   // free-spin status from the server
+  const [mode, setMode]             = useState('cash') // 'cash' | 'free'
+  const [, setTick]                 = useState(0)       // re-render for the cooldown clock
   const doneRef = useRef(false)
 
   const balance = wallet ? (bucket === 'cash' ? wallet.cash_balance_cents : wallet.bonus_balance_cents) : 0
+
+  // The server owns free-spin eligibility (3-day window from signup or last
+  // deposit, one spin per 24h). We only read the status to shape the UI.
+  async function loadFree() {
+    const { data } = await supabase.rpc('get_free_spin_status')
+    if (data) setFree(data)
+    return data
+  }
+  useEffect(() => { loadFree().then(d => { if (d?.window_active) setMode('free') }) }, [])
+
+  // Keep the cooldown countdown live while a used-up free spin is on screen.
+  useEffect(() => {
+    if (mode !== 'free' || !free || free.can_spin) return
+    const id = setInterval(() => setTick(t => t + 1), 1000)
+    return () => clearInterval(id)
+  }, [mode, free])
 
   function changeBet(delta) {
     setBetCents(prev => Math.max(100, Math.min(prev + delta * 100, 100000)))
@@ -222,47 +257,151 @@ function WheelSection({ wallet, onBalanceChange }) {
     setSpinning(true)
   }
 
+  // Free daily spin. No bet; the server decides the prize ($1–$5) and credits
+  // it to Bonus. We land the wheel on a face showing that amount.
+  async function freeSpin() {
+    if (spinning || starting) return
+    setErr(''); setResult(null); doneRef.current = false
+    setStarting(true)
+    const { data, error } = await supabase.rpc('free_spin')
+    setStarting(false)
+    if (error || !data) { setErr(error?.message || 'Free spin is not available right now.'); return }
+
+    const prize = data.prize_cents
+    const faces = FREE_SEGMENTS.map((s, i) => [s, i]).filter(([s]) => s.dollars * 100 === prize).map(([, i]) => i)
+    const idx = faces.length ? faces[Math.floor(Math.random() * faces.length)] : 0
+    setFinalAngle(-(idx * SEG_ANGLE + SEG_ANGLE / 2))
+    doneRef.current = { seg: FREE_SEGMENTS[idx], winCents: prize, free: true }
+    setSpinning(true)
+  }
+
   const handleSpinDone = useCallback(() => {
     if (!doneRef.current) return
-    const { seg, winCents } = doneRef.current
+    const { seg, winCents, free: isFree } = doneRef.current
     setSpinning(false)
-    setResult({ seg, winCents })
-    setHistory(h => [{ id: Date.now(), label: seg.label, win: winCents, ts: new Date() }, ...h].slice(0, 10))
+    setResult({ seg, winCents, free: !!isFree })
+    setHistory(h => [{ id: Date.now(), label: seg.label, win: winCents, free: !!isFree }, ...h].slice(0, 10))
     // Balances changed on the server — pull the new cash/bonus totals.
     onBalanceChange?.()
+    if (isFree) loadFree()   // refresh the window / cooldown
   }, [onBalanceChange])
 
   const hasDeposit = wallet && (wallet.cash_balance_cents > 0 || wallet.bonus_balance_cents > 0)
+  const freeActive = !!free?.window_active
+  const canFree    = !!free?.can_spin
+  const freeOn     = mode === 'free' && freeActive
   const maxMult = Math.max(...SEGMENTS.map(x => x.multiplier))
-  const won = result && result.seg.multiplier >= 1
+  const won = result && (result.free || result.seg.multiplier >= 1)
   const smallLabel = { fontSize: 11, fontWeight: 800, letterSpacing: '.14em', textTransform: 'uppercase', color: 'rgba(255,255,255,.45)', marginBottom: 8 }
   const stepBtn = { width: 44, height: 44, borderRadius: 14, background: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.14)', color: '#fff', fontSize: 22, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'inherit', transition: 'background .2s,border-color .2s' }
+
+  const cooldown = (() => {
+    if (!free?.next_spin_at) return ''
+    const ms = new Date(free.next_spin_at) - new Date()
+    if (ms <= 0) return ''
+    const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000)
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  })()
+
+  // Shared bits used by both the free and the cash wheel.
+  const errBox = err && <div style={{ fontSize: 13, color: '#f87171', marginBottom: 12, background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.25)', borderRadius: 6, padding: '10px 14px', fontWeight: 600 }}>{err}</div>
+  const resultBox = result && (
+    <div style={{ marginBottom: 16, padding: '14px 18px', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: won ? 'linear-gradient(135deg,rgba(16,185,129,.18),rgba(16,185,129,.05))' : 'linear-gradient(135deg,rgba(239,68,68,.14),rgba(239,68,68,.04))', border: `1px solid ${won ? 'rgba(16,185,129,.4)' : 'rgba(239,68,68,.3)'}` }}>
+      <div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: 'rgba(255,255,255,.6)' }}>{result.free ? 'Added to Bonus' : won ? 'You won' : 'You get back'}</div>
+        <div style={{ fontSize: 22, fontWeight: 800, color: '#ef4444', fontVariantNumeric: 'tabular-nums' }}>${(result.winCents / 100).toFixed(2)}</div>
+      </div>
+      <div style={{ fontSize: 30, fontWeight: 800, color: won ? '#10b981' : '#f87171' }}>{result.seg.label}</div>
+    </div>
+  )
+  const historyBox = history.length > 0 && (
+    <div style={{ marginTop: 20 }}>
+      <div style={smallLabel}>Spin History</div>
+      <div style={{ background: 'rgba(0,0,0,.25)', border: '1px solid rgba(255,255,255,.06)', borderRadius: 6, overflow: 'hidden' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr', padding: '8px 14px', borderBottom: '1px solid rgba(255,255,255,.07)', fontSize: 10, fontWeight: 800, color: 'rgba(255,255,255,.35)', letterSpacing: '.1em', textTransform: 'uppercase' }}>
+          <span>#</span><span>Result</span><span style={{ textAlign: 'right' }}>Win</span>
+        </div>
+        {history.map((h, i) => (
+          <div key={h.id} style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr', padding: '9px 14px', borderBottom: i < history.length - 1 ? '1px solid rgba(255,255,255,.04)' : 'none', fontSize: 13 }}>
+            <span style={{ color: 'rgba(255,255,255,.3)' }}>{i + 1}</span>
+            <span style={{ fontWeight: 800, color: '#ef4444' }}>{h.label}</span>
+            <span style={{ textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: (h.free || h.win >= betCents) ? '#10b981' : '#f87171' }}>${(h.win / 100).toFixed(2)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 
   return (
     <div style={{ ...PANEL, borderRadius: 6, padding: 'clamp(18px,3vw,32px)', marginBottom: 28, position: 'relative', overflow: 'hidden' }}>
       <div style={{ position: 'absolute', right: '-8%', top: '-25%', width: '58%', height: '130%', background: 'radial-gradient(closest-side,rgba(232,200,116,.13),transparent 72%)', pointerEvents: 'none' }} />
 
       {/* Header */}
-      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 24 }}>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 20 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <span style={{ width: 46, height: 46, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e8c874', background: 'rgba(232,200,116,.12)', border: '1px solid rgba(232,200,116,.35)' }}><I name="spin" size={22} /></span>
+          <span style={{ width: 46, height: 46, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e8c874', background: 'rgba(232,200,116,.12)', border: '1px solid rgba(232,200,116,.35)' }}><I name={freeOn ? 'gift' : 'spin'} size={22} /></span>
           <div>
-            <div style={{ fontFamily: "'Cinzel', serif", fontSize: 'clamp(17px,2.4vw,22px)', fontWeight: 700, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}>The Golden Wheel</div>
-            <div style={{ fontSize: 13, color: 'rgba(255,255,255,.45)', marginTop: 2 }}>Spin to multiply your stake, up to {maxMult}×</div>
+            <div style={{ fontFamily: "'Cinzel', serif", fontSize: 'clamp(17px,2.4vw,22px)', fontWeight: 700, color: '#fff', letterSpacing: '.06em', textTransform: 'uppercase' }}>{freeOn ? 'Free Daily Spin' : 'The Golden Wheel'}</div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,.45)', marginTop: 2 }}>{freeOn ? 'One free spin a day — win $1–$5 to your Bonus wallet' : `Spin to multiply your stake, up to ${maxMult}×`}</div>
           </div>
         </div>
-        <div style={{ fontSize: 11, padding: '5px 14px', borderRadius: 99, background: 'rgba(239,68,68,.12)', border: '1px solid rgba(239,68,68,.35)', color: '#ef4444', fontWeight: 800, letterSpacing: '.12em' }}>WINS → {bucket === 'cash' ? 'MAIN' : 'BONUS'}</div>
+        <div style={{ fontSize: 11, padding: '5px 14px', borderRadius: 99, background: 'rgba(239,68,68,.12)', border: '1px solid rgba(239,68,68,.35)', color: '#ef4444', fontWeight: 800, letterSpacing: '.12em' }}>WINS → {freeOn ? 'BONUS' : bucket === 'cash' ? 'MAIN' : 'BONUS'}</div>
       </div>
 
-      {!hasDeposit ? (
-        /* Locked state */
+      {/* Mode toggle — shown only while a free-spin window is active */}
+      {freeActive && (
+        <div style={{ position: 'relative', display: 'flex', gap: 8, marginBottom: 22 }}>
+          {[['free', 'Free Spin'], ...(hasDeposit ? [['cash', 'Cash Wheel']] : [])].map(([key, label]) => {
+            const on = mode === key
+            return (
+              <button key={key} onClick={() => { setMode(key); setResult(null); setErr('') }} style={{ padding: '9px 18px', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 800, letterSpacing: '.04em', textTransform: 'uppercase', background: on ? 'linear-gradient(135deg,#ef4444,#dc2626)' : 'rgba(255,255,255,.05)', border: `1px solid ${on ? 'transparent' : 'rgba(255,255,255,.12)'}`, color: on ? '#050505' : 'rgba(255,255,255,.6)', transition: 'all .2s' }}>{label}</button>
+            )
+          })}
+        </div>
+      )}
+
+      {freeOn ? (
+        /* ── FREE DAILY SPIN ───────────────────────────────────────────── */
+        <div style={{ position: 'relative', display: 'flex', gap: 'clamp(24px,4vw,56px)', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ minWidth: 260, flex: '1 1 300px', maxWidth: 460 }}>
+            <div style={{ marginBottom: 20 }}>
+              <div style={smallLabel}>Today's Free Spin</div>
+              <div style={{ fontSize: 14, color: 'rgba(255,255,255,.6)', lineHeight: 1.7 }}>
+                Give the wheel a free spin and win <b style={{ color: '#e8c874' }}>$1 to $5</b>, added straight to your <b style={{ color: '#ef4444' }}>Bonus wallet</b>. One free spin every 24 hours.
+              </div>
+            </div>
+
+            {errBox}
+            {resultBox}
+
+            {canFree ? (
+              <button onClick={freeSpin} disabled={spinning || starting} style={{ position: 'relative', overflow: 'hidden', width: '100%', padding: '15px', background: (spinning || starting) ? 'rgba(255,255,255,.07)' : 'linear-gradient(135deg,#e8c874,#b8863a)', border: 'none', borderRadius: 6, fontSize: 16, fontWeight: 800, color: (spinning || starting) ? 'rgba(255,255,255,.5)' : '#050505', cursor: (spinning || starting) ? 'not-allowed' : 'pointer', fontFamily: 'inherit', boxShadow: (spinning || starting) ? 'none' : '0 12px 30px rgba(232,200,116,.25)', transition: 'transform .2s,box-shadow .2s' }}>
+                {(spinning || starting) ? 'Spinning…' : 'Spin Free'}
+              </button>
+            ) : (
+              <div style={{ textAlign: 'center', padding: '16px', borderRadius: 6, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.1)' }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'rgba(255,255,255,.5)', marginBottom: 6 }}>Next free spin in</div>
+                <div style={{ fontSize: 26, fontWeight: 800, color: '#e8c874', fontVariantNumeric: 'tabular-nums' }}>{cooldown || 'Soon'}</div>
+              </div>
+            )}
+
+            {historyBox}
+          </div>
+
+          <div style={{ flex: '1 1 340px', display: 'flex', justifyContent: 'center', paddingTop: 12 }}>
+            <SpinnerWheel spinning={spinning} finalAngle={finalAngle} onDone={handleSpinDone} onSpin={canFree ? freeSpin : undefined} disabled={!canFree} segments={FREE_SEGMENTS} />
+          </div>
+        </div>
+      ) : !hasDeposit ? (
+        /* Locked state — no active free window and no balance */
         <div style={{ position: 'relative', textAlign: 'center', padding: '36px 16px 28px' }}>
-          <div style={{ width: 72, height: 72, margin: '0 auto 16px', borderRadius: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444', background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.3)' }}><I name="lock" size={32} stroke={1.6} /></div>
-          <div style={{ fontSize: 17, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Free Spin Locked</div>
-          <div style={{ fontSize: 13, color: 'rgba(255,255,255,.5)', marginBottom: 22, lineHeight: 1.7 }}>Deposit now to unlock 7 days of daily free spins!</div>
-          <Link href="/dashboard/deposit" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 26px', background: 'linear-gradient(135deg,#ef4444,#dc2626)', borderRadius: 12, fontSize: 14, fontWeight: 800, color: '#000', textDecoration: 'none', boxShadow: '0 10px 26px rgba(239,68,68,.25)' }}>Deposit Now <I name="arrow" size={16} stroke={2.4} /></Link>
+          <div style={{ width: 72, height: 72, margin: '0 auto 16px', borderRadius: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444', background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.3)' }}><I name="lock" size={32} stroke={1.6} /></div>
+          <div style={{ fontSize: 17, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Spin Locked</div>
+          <div style={{ fontSize: 13, color: 'rgba(255,255,255,.5)', marginBottom: 22, lineHeight: 1.7 }}>Make a deposit to unlock 3 days of daily free spins and the cash wheel.</div>
+          <Link href="/dashboard/deposit" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 26px', background: 'linear-gradient(135deg,#ef4444,#dc2626)', borderRadius: 6, fontSize: 14, fontWeight: 800, color: '#000', textDecoration: 'none', boxShadow: '0 10px 26px rgba(239,68,68,.25)' }}>Deposit Now <I name="arrow" size={16} stroke={2.4} /></Link>
         </div>
       ) : (
+        /* ── CASH WHEEL ────────────────────────────────────────────────── */
         <div style={{ position: 'relative', display: 'flex', gap: 'clamp(24px,4vw,56px)', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center' }}>
           {/* Controls */}
           <div style={{ minWidth: 260, flex: '1 1 300px', maxWidth: 460 }}>
@@ -271,7 +410,7 @@ function WheelSection({ wallet, onBalanceChange }) {
               <div style={smallLabel}>Bet From</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 {[['cash', 'Main', wallet?.cash_balance_cents], ['bonus', 'Bonus', wallet?.bonus_balance_cents]].map(([key, name, cents]) => (
-                  <button key={key} onClick={() => setBucket(key)} style={{ textAlign: 'left', padding: '11px 14px', borderRadius: 14, cursor: 'pointer', fontFamily: 'inherit', background: bucket === key ? 'linear-gradient(135deg,rgba(232,200,116,.2),rgba(232,200,116,.06))' : 'rgba(255,255,255,.04)', border: `1px solid ${bucket === key ? 'rgba(232,200,116,.6)' : 'rgba(255,255,255,.1)'}`, color: '#fff', transition: 'all .2s' }}>
+                  <button key={key} onClick={() => setBucket(key)} style={{ textAlign: 'left', padding: '11px 14px', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit', background: bucket === key ? 'linear-gradient(135deg,rgba(232,200,116,.2),rgba(232,200,116,.06))' : 'rgba(255,255,255,.04)', border: `1px solid ${bucket === key ? 'rgba(232,200,116,.6)' : 'rgba(255,255,255,.1)'}`, color: '#fff', transition: 'all .2s' }}>
                     <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.12em', textTransform: 'uppercase', color: bucket === key ? '#e8c874' : 'rgba(255,255,255,.45)' }}>{name}</div>
                     <div style={{ fontSize: 17, fontWeight: 800, marginTop: 2 }}>${((cents || 0) / 100).toFixed(2)}</div>
                   </button>
@@ -289,48 +428,21 @@ function WheelSection({ wallet, onBalanceChange }) {
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8, marginTop: 12 }}>
                 {[500, 1000, 2500, 5000].map(v => (
-                  <button key={v} onClick={() => setBetCents(v)} style={{ padding: '8px 4px', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 800, background: betCents === v ? 'rgba(239,68,68,.18)' : 'rgba(255,255,255,.04)', border: `1px solid ${betCents === v ? 'rgba(239,68,68,.6)' : 'rgba(255,255,255,.1)'}`, color: betCents === v ? '#ef4444' : 'rgba(255,255,255,.65)', transition: 'all .2s' }}>${v / 100}</button>
+                  <button key={v} onClick={() => setBetCents(v)} style={{ padding: '8px 4px', borderRadius: 4, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 800, background: betCents === v ? 'rgba(239,68,68,.18)' : 'rgba(255,255,255,.04)', border: `1px solid ${betCents === v ? 'rgba(239,68,68,.6)' : 'rgba(255,255,255,.1)'}`, color: betCents === v ? '#ef4444' : 'rgba(255,255,255,.65)', transition: 'all .2s' }}>${v / 100}</button>
                 ))}
               </div>
               <div style={{ fontSize: 12, color: 'rgba(255,255,255,.4)', marginTop: 10, textAlign: 'center' }}>Top prize: <span style={{ color: '#e8c874', fontWeight: 800 }}>${((betCents * maxMult) / 100).toFixed(2)}</span> ({maxMult}×)</div>
             </div>
 
-            {err && <div style={{ fontSize: 13, color: '#f87171', marginBottom: 12, background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.25)', borderRadius: 12, padding: '10px 14px', fontWeight: 600 }}>{err}</div>}
-
-            {/* Result */}
-            {result && (
-              <div style={{ marginBottom: 16, padding: '14px 18px', borderRadius: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: won ? 'linear-gradient(135deg,rgba(16,185,129,.18),rgba(16,185,129,.05))' : 'linear-gradient(135deg,rgba(239,68,68,.14),rgba(239,68,68,.04))', border: `1px solid ${won ? 'rgba(16,185,129,.4)' : 'rgba(239,68,68,.3)'}` }}>
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: 'rgba(255,255,255,.6)' }}>{won ? 'You won' : 'You get back'}</div>
-                  <div style={{ fontSize: 22, fontWeight: 800, color: '#ef4444', fontVariantNumeric: 'tabular-nums' }}>${(result.winCents / 100).toFixed(2)}</div>
-                </div>
-                <div style={{ fontSize: 30, fontWeight: 800, color: won ? '#10b981' : '#f87171' }}>{result.seg.label}</div>
-              </div>
-            )}
+            {errBox}
+            {resultBox}
 
             {/* Spin button */}
-            <button onClick={spin} disabled={spinning || starting} style={{ position: 'relative', overflow: 'hidden', width: '100%', padding: '15px', background: (spinning || starting) ? 'rgba(255,255,255,.07)' : 'linear-gradient(135deg,#ef4444,#b91c1c)', border: 'none', borderRadius: 14, fontSize: 16, fontWeight: 800, color: (spinning || starting) ? 'rgba(255,255,255,.5)' : '#000', cursor: (spinning || starting) ? 'not-allowed' : 'pointer', fontFamily: 'inherit', boxShadow: (spinning || starting) ? 'none' : '0 12px 30px rgba(239,68,68,.25)', transition: 'transform .2s,box-shadow .2s' }}>
+            <button onClick={spin} disabled={spinning || starting} style={{ position: 'relative', overflow: 'hidden', width: '100%', padding: '15px', background: (spinning || starting) ? 'rgba(255,255,255,.07)' : 'linear-gradient(135deg,#ef4444,#b91c1c)', border: 'none', borderRadius: 6, fontSize: 16, fontWeight: 800, color: (spinning || starting) ? 'rgba(255,255,255,.5)' : '#000', cursor: (spinning || starting) ? 'not-allowed' : 'pointer', fontFamily: 'inherit', boxShadow: (spinning || starting) ? 'none' : '0 12px 30px rgba(239,68,68,.25)', transition: 'transform .2s,box-shadow .2s' }}>
               {(spinning || starting) ? 'Spinning…' : 'Spin Now!'}
             </button>
 
-            {/* History */}
-            {history.length > 0 && (
-              <div style={{ marginTop: 20 }}>
-                <div style={smallLabel}>Spin History</div>
-                <div style={{ background: 'rgba(0,0,0,.25)', border: '1px solid rgba(255,255,255,.06)', borderRadius: 14, overflow: 'hidden' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr', padding: '8px 14px', borderBottom: '1px solid rgba(255,255,255,.07)', fontSize: 10, fontWeight: 800, color: 'rgba(255,255,255,.35)', letterSpacing: '.1em', textTransform: 'uppercase' }}>
-                    <span>#</span><span>Result</span><span style={{ textAlign: 'right' }}>Win</span>
-                  </div>
-                  {history.map((h, i) => (
-                    <div key={h.id} style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr', padding: '9px 14px', borderBottom: i < history.length - 1 ? '1px solid rgba(255,255,255,.04)' : 'none', fontSize: 13 }}>
-                      <span style={{ color: 'rgba(255,255,255,.3)' }}>{i + 1}</span>
-                      <span style={{ fontWeight: 800, color: '#ef4444' }}>{h.label}</span>
-                      <span style={{ textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: h.win >= betCents ? '#10b981' : '#f87171' }}>${(h.win / 100).toFixed(2)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {historyBox}
           </div>
 
           {/* Wheel */}

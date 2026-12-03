@@ -71,6 +71,7 @@ const BONUS_LABELS = {
   deposit_bonus:    'Deposit Bonus',
   referral_bonus:   'Referral Bonus',
   promotion_credit: 'Promo Bonus',
+  free_spin:        'Free Spin',
 }
 
 export async function getMyActivity(userId, { limit = 15, offset = 0, kind } = {}) {
@@ -100,7 +101,7 @@ export async function getMyActivity(userId, { limit = 15, offset = 0, kind } = {
     // Bonus credits (deposit, referral, level and promo bonuses) — ledger-only.
     want('bonus') ? supabase.from('ledger')
       .select('id, type, amount_cents, direction, balance_after_cents, created_at')
-      .eq('user_id', userId).in('type', ['deposit_bonus', 'referral_bonus', 'promotion_credit'])
+      .eq('user_id', userId).in('type', ['deposit_bonus', 'referral_bonus', 'promotion_credit', 'free_spin'])
       .order('created_at', { ascending: false }).limit(need) : empty,
     // Wallet-to-wallet exchange (Bonus ⇄ Cash). Two ledger rows per transfer —
     // a debit on the source bucket and a credit on the destination.
