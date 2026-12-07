@@ -351,7 +351,7 @@ function WheelSection({ wallet, onBalanceChange }) {
       {/* Mode toggle — shown only while a free-spin window is active */}
       {freeActive && (
         <div style={{ position: 'relative', display: 'flex', gap: 8, marginBottom: 22 }}>
-          {[['free', 'Free Spin'], ...(hasDeposit ? [['cash', 'Cash Wheel']] : [])].map(([key, label]) => {
+          {[['free', 'Free Spin'], ['cash', 'Cash Wheel']].map(([key, label]) => {
             const on = mode === key
             return (
               <button key={key} onClick={() => { setMode(key); setResult(null); setErr('') }} style={{ padding: '9px 18px', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 800, letterSpacing: '.04em', textTransform: 'uppercase', background: on ? 'linear-gradient(135deg,#ef4444,#dc2626)' : 'rgba(255,255,255,.05)', border: `1px solid ${on ? 'transparent' : 'rgba(255,255,255,.12)'}`, color: on ? '#050505' : 'rgba(255,255,255,.6)', transition: 'all .2s' }}>{label}</button>
