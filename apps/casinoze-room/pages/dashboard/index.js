@@ -342,7 +342,7 @@ function WheelSection({ wallet, onBalanceChange }) {
           <span style={{ width: 46, height: 46, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5eead4', background: 'rgba(45,212,191,.12)', border: '1px solid rgba(45,212,191,.35)' }}><I name={freeOn ? 'gift' : 'spin'} size={22} /></span>
           <div>
             <div style={{ fontFamily: "'Cinzel', serif", fontSize: 'clamp(17px,2.4vw,22px)', fontWeight: 700, color: '#fff', letterSpacing: '.04em' }}>{freeOn ? 'Free Daily Spin' : 'Wheel of Fortune'}</div>
-            <div style={{ fontSize: 13, color: 'rgba(255,255,255,.45)', marginTop: 2 }}>{freeOn ? 'One free spin a day — win $1–$5 to your Bonus wallet' : `Spin to multiply your bet, up to ${maxMult}×`}</div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,.45)', marginTop: 2 }}>{freeOn ? 'One free welcome spin — win $1–$5 to your Bonus wallet' : `Spin to multiply your bet, up to ${maxMult}×`}</div>
           </div>
         </div>
         <div style={{ fontSize: 11, padding: '5px 14px', borderRadius: 99, background: 'rgba(251,191,36,.12)', border: '1px solid rgba(251,191,36,.35)', color: '#fbbf24', fontWeight: 800, letterSpacing: '.12em' }}>WINS → {freeOn ? 'BONUS' : bucket === 'cash' ? 'CASH' : 'BONUS'}</div>
@@ -367,7 +367,7 @@ function WheelSection({ wallet, onBalanceChange }) {
             <div style={{ marginBottom: 20 }}>
               <div style={smallLabel}>Today's Free Spin</div>
               <div style={{ fontSize: 14, color: 'rgba(255,255,255,.6)', lineHeight: 1.7 }}>
-                Give the wheel a free spin and win <b style={{ color: '#fbbf24' }}>$1 to $5</b>, added straight to your <b style={{ color: '#fbbf24' }}>Bonus wallet</b>. One free spin every 24 hours.
+                Give the wheel a free spin and win <b style={{ color: '#fbbf24' }}>$1 to $5</b>, added straight to your <b style={{ color: '#fbbf24' }}>Bonus wallet</b>. One free spin per account.
               </div>
             </div>
 
@@ -391,14 +391,6 @@ function WheelSection({ wallet, onBalanceChange }) {
           <div style={{ flex: '1 1 340px', display: 'flex', justifyContent: 'center', paddingTop: 12 }}>
             <SpinnerWheel spinning={spinning} finalAngle={finalAngle} onDone={handleSpinDone} onSpin={canFree ? freeSpin : undefined} disabled={!canFree} segments={FREE_SEGMENTS} />
           </div>
-        </div>
-      ) : !hasDeposit ? (
-        /* Locked state — no active free window and no balance */
-        <div style={{ position: 'relative', textAlign: 'center', padding: '36px 16px 28px' }}>
-          <div style={{ width: 72, height: 72, margin: '0 auto 16px', borderRadius: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fbbf24', background: 'rgba(251,191,36,.1)', border: '1px solid rgba(251,191,36,.3)' }}><I name="lock" size={32} stroke={1.6} /></div>
-          <div style={{ fontSize: 17, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Spin Locked</div>
-          <div style={{ fontSize: 13, color: 'rgba(255,255,255,.5)', marginBottom: 22, lineHeight: 1.7 }}>Make a deposit to unlock 3 days of daily free spins and the cash wheel.</div>
-          <Link href="/dashboard/deposit" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 26px', background: 'linear-gradient(135deg,#fbbf24,#f59e0b)', borderRadius: 12, fontSize: 14, fontWeight: 800, color: '#000', textDecoration: 'none', boxShadow: '0 10px 26px rgba(251,191,36,.25)' }}>Deposit Now <I name="arrow" size={16} stroke={2.4} /></Link>
         </div>
       ) : (
         /* ── CASH WHEEL ────────────────────────────────────────────────── */
